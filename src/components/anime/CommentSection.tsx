@@ -139,6 +139,19 @@ function SpoilerBlock({ content }: { content: string }) {
   );
 }
 
+const ALLOWED_GIF_DOMAINS = ["klipy.com", "tenor.com", "giphy.com"];
+
+function isTrustedGifUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== "https:") return false;
+    const host = parsed.hostname.toLowerCase();
+    return ALLOWED_GIF_DOMAINS.some((domain) => host === domain || host.endsWith(`.${domain}`));
+  } catch {
+    return false;
+  }
+}
+
 // Comment Content Renderer (Parses formatting, spoilers, and GIFs)
 function CommentContentRenderer({ content }: { content: string }) {
   const spoilerRegex = /(\|\|[\s\S]+?\|\||\[spoiler\][\s\S]+?\[\/spoiler\])/gi;
@@ -171,18 +184,21 @@ function CommentContentRenderer({ content }: { content: string }) {
           }
 
           const gifUrl = match[1] || match[2];
-          if (gifUrl) {
+          if (gifUrl && isTrustedGifUrl(gifUrl)) {
             nodes.push(
               <div key={`gif-${match.index}`} className="my-2">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
                   src={gifUrl}
                   alt="GIF"
+                  referrerPolicy="no-referrer"
                   className="w-auto h-auto max-w-full sm:max-w-[420px] max-h-[260px] sm:max-h-[300px] rounded-lg object-cover border border-border/40 shadow-xs"
                   loading="lazy"
                 />
               </div>
             );
+          } else {
+            nodes.push(<React.Fragment key={`text-gif-${match.index}`}>{match[0]}</React.Fragment>);
           }
 
           lastIndex = gifPattern.lastIndex;

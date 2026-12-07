@@ -119,7 +119,7 @@ export async function GET(request: Request) {
   } catch (err: any) {
     console.error('Error in cron check-episodes:', err);
     return NextResponse.json(
-      { ok: false, message: err instanceof Error ? err.message : String(err) },
+      { ok: false, message: 'Internal server error while checking episodes' },
       { status: 500 }
     );
   }

@@ -14,6 +14,7 @@ export async function GET(request: Request) {
         const data = await getWatchData(slug, ep);
         return NextResponse.json(data);
     } catch (error: any) {
-        return NextResponse.json({ error: error.message || 'Failed to fetch watch data' }, { status: 500 });
+        console.error('[Watch API] Failed to fetch watch data:', error);
+        return NextResponse.json({ error: 'Failed to fetch watch data' }, { status: 500 });
     }
 }

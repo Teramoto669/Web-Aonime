@@ -31,7 +31,7 @@ Built with Next.js 15 App Router, Tailwind CSS, shadcn/ui, Firebase, and a custo
 
 ### 🔍 Discovery & Catalog
 - **Spotlight & Curated Shelves** — Hero spotlight carousel, latest updates, recommendations, and related anime sections.
-- **Advanced Browse & Search** — Filter, sort, and search across the catalog powered by the Anikoto API wrapper.
+- **Advanced Browse & Search** — Filter, sort, and search across the catalog powered by the [Anikoto API](https://github.com/Teramoto669/anikoto-API) wrapper.
 - **Hover Preview Tooltips** — Rich metadata popovers on card hover backed by a two-tier memory + `localStorage` cache with prefetching.
 - **Airing Schedule** — Interactive release calendar with timezone awareness.
 - **Content Filters** — Global exclusion controls to hide specific genres or content ratings.
@@ -51,7 +51,7 @@ Built with Next.js 15 App Router, Tailwind CSS, shadcn/ui, Firebase, and a custo
 | **UI & Styling** | [Tailwind CSS](https://tailwindcss.com/), [shadcn/ui](https://ui.shadcn.com/) (Radix UI), [Lucide Icons](https://lucide.dev/), [Embla Carousel](https://www.embla-carousel.com/) |
 | **Video Playback** | [Artplayer](https://artplayer.org/), [HLS.js](https://github.com/video-dev/hls.js/), `artplayer-plugin-hls-control` |
 | **Backend & Data** | [Firebase](https://firebase.google.com/) (Auth & Firestore), Firebase Admin SDK, Next.js Route Handlers, [Zod](https://zod.dev/) |
-| **Integrations** | Anikoto API, [KLIPY GIF API](https://klipy.com/), Google reCAPTCHA v2, Vercel Speed Insights |
+| **Integrations** | [Anikoto API](https://github.com/Teramoto669/anikoto-API), [KLIPY GIF API](https://klipy.com/), Google reCAPTCHA v2, Vercel Speed Insights |
 | **Proxy & Deployment** | [Cloudflare Workers](https://workers.cloudflare.com/) (`wrangler`), [Vercel](https://vercel.com/) (with Cron Jobs) |
 
 ---
@@ -101,7 +101,7 @@ Web-Aonime/
 - **Node.js** 20 or higher
 - **npm** (or your preferred package manager)
 - A **Firebase** project (Authentication + Firestore enabled)
-- An **Anikoto API** endpoint (`API_BASE_URL`)
+- A running [**Anikoto API**](https://github.com/Teramoto669/anikoto-API) instance (`API_BASE_URL`)
 
 ### Installation
 
@@ -138,7 +138,7 @@ Create a `.env.local` file based on [`.env.example`](.env.example):
 
 | Variable | Required | Description |
 | :--- | :---: | :--- |
-| `API_BASE_URL` | Yes | Base URL of your Anikoto scraper API (e.g., `https://your-api.example.com/api`). |
+| `API_BASE_URL` | Yes | Base URL of your [Anikoto API](https://github.com/Teramoto669/anikoto-API) instance (e.g., `https://your-api.example.com/api`). |
 | `NEXT_PUBLIC_FIREBASE_API_KEY` | Yes | Firebase Web SDK API key. |
 | `NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN` | Yes | Firebase Auth domain (`<project-id>.firebaseapp.com`). |
 | `NEXT_PUBLIC_FIREBASE_PROJECT_ID` | Yes | Firebase project ID. |

@@ -34,15 +34,29 @@ function isSafeUrl(targetUrl: string): boolean {
       return false;
     }
 
-    // 4. Block cloud metadata endpoints
-    if (hostname === '169.254.169.254' || hostname === 'metadata.google.internal') {
+    // 4. Block IPv6 loopback, ULA, link-local, and IPv4-mapped ranges
+    const bareHost = hostname.startsWith('[') && hostname.endsWith(']') ? hostname.slice(1, -1) : hostname;
+    if (
+      bareHost === '::' ||
+      bareHost === '::1' ||
+      bareHost.startsWith('fc') ||
+      bareHost.startsWith('fd') ||
+      /^fe[89ab]/i.test(bareHost) ||
+      bareHost.startsWith('::ffff:')
+    ) {
       return false;
     }
 
-    // 5. Block IPv4 private & special ranges
-    const ipv4Regex = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/;
-    const ipMatch = hostname.match(ipv4Regex);
+    // 5. Block cloud metadata endpoints
+    if (bareHost === '169.254.169.254' || bareHost === 'metadata.google.internal') {
+      return false;
+    }
+
+    // 6. Block IPv4 private, special, and octal-encoded ranges
+    const ipv4Regex = /^(\d{1,4})\.(\d{1,4})\.(\d{1,4})\.(\d{1,4})$/;
+    const ipMatch = bareHost.match(ipv4Regex);
     if (ipMatch) {
+      if (ipMatch.slice(1).some((part) => part.length > 1 && part.startsWith('0'))) return false;
       const o1 = Number(ipMatch[1]);
       const o2 = Number(ipMatch[2]);
       const o3 = Number(ipMatch[3]);
@@ -58,8 +72,8 @@ function isSafeUrl(targetUrl: string): boolean {
       if (o1 === 0) return false; // 0.0.0.0/8
     }
 
-    // 6. Block decimal / hex / octal IP representations
-    if (/^\d+$/.test(hostname) || /^0x[0-9a-f]+$/i.test(hostname)) {
+    // 7. Block decimal / hex IP representations
+    if (/^\d+$/.test(bareHost) || /^0x[0-9a-f]+$/i.test(bareHost)) {
       return false;
     }
 
@@ -67,6 +81,24 @@ function isSafeUrl(targetUrl: string): boolean {
   } catch {
     return false;
   }
+}
+
+async function safeFetch(initialUrl: string, options: RequestInit, maxRedirects = 3): Promise<Response> {
+  let currentUrl = initialUrl;
+  for (let hop = 0; hop <= maxRedirects; hop++) {
+    if (!isSafeUrl(currentUrl)) {
+      throw new Error('Blocked redirect to forbidden URL');
+    }
+    const res = await fetch(currentUrl, { ...options, redirect: 'manual' });
+    if (res.status >= 300 && res.status < 400) {
+      const location = res.headers.get('location');
+      if (!location) return res;
+      currentUrl = new URL(location, currentUrl).toString();
+      continue;
+    }
+    return res;
+  }
+  throw new Error('Too many redirects');
 }
 
 export async function GET(req: NextRequest) {
@@ -174,7 +206,7 @@ export async function GET(req: NextRequest) {
       Object.entries(corsHeaders).forEach(([k, v]) => redirectRes.headers.set(k, v));
       return redirectRes;
     } else {
-      upstreamRes = await fetch(targetUrl, {
+      upstreamRes = await safeFetch(targetUrl, {
         headers: forwarded,
         cache: 'no-store',
       });
@@ -186,7 +218,7 @@ export async function GET(req: NextRequest) {
             parsed.host = 'cdn.imgnex.top';
             const fallbackUrl = parsed.toString();
             if (fallbackUrl !== targetUrl) {
-              const fbRes = await fetch(fallbackUrl, {
+              const fbRes = await safeFetch(fallbackUrl, {
                 headers: forwarded,
                 cache: 'no-store',
               });
@@ -345,8 +377,8 @@ export async function GET(req: NextRequest) {
     });
 
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : String(err);
-    return NextResponse.json({ error: message }, { status: 500 });
+    console.error('[Proxy] Request failed:', err);
+    return NextResponse.json({ error: 'Proxy request failed' }, { status: 500 });
   }
 }
 

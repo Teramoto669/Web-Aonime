@@ -1,4 +1,4 @@
-﻿rules_version = '2';
+rules_version = '2';
 
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -23,8 +23,8 @@ service cloud.firestore {
 
     // Strict rules for the "users" collection
     match /users/{userId} {
-      // Anyone logged in can read profile data
-      allow read: if isAuthenticated();
+      // Only the account owner or an Admin can read private user profile documents (which include email & role)
+      allow read: if isOwner(userId) || isAdmin();
       
       // Prevent privilege escalation: Users cannot assign themselves role: "admin" or isAdmin: true
       allow create: if isOwner(userId)
@@ -74,10 +74,21 @@ service cloud.firestore {
 
       // Update rules:
       // - Comment owner can edit their own comment's content, isEdited, and updatedAt fields
-      // - Any logged-in user can update likesCount and dislikesCount fields (reactions)
+      // - Any logged-in user can adjust likesCount / dislikesCount by at most +/- 1 (and >= 0)
       allow update: if isAuthenticated() && (
-        (resource.data.userId == request.auth.uid && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['content', 'isEdited', 'updatedAt']))
-        || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['likesCount', 'dislikesCount'])
+        (resource.data.userId == request.auth.uid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['content', 'isEdited', 'updatedAt']))
+        || (
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['likesCount', 'dislikesCount'])
+          && request.resource.data.get('likesCount', 0) is int
+          && request.resource.data.get('dislikesCount', 0) is int
+          && request.resource.data.get('likesCount', 0) >= 0
+          && request.resource.data.get('dislikesCount', 0) >= 0
+          && (request.resource.data.get('likesCount', 0) - resource.data.get('likesCount', 0)) >= -1
+          && (request.resource.data.get('likesCount', 0) - resource.data.get('likesCount', 0)) <= 1
+          && (request.resource.data.get('dislikesCount', 0) - resource.data.get('dislikesCount', 0)) >= -1
+          && (request.resource.data.get('dislikesCount', 0) - resource.data.get('dislikesCount', 0)) <= 1
+        )
       );
 
       // Create rules:
@@ -114,7 +125,7 @@ service cloud.firestore {
       allow read: if isAuthenticated() && (resource == null || resource.data.userId == request.auth.uid || isAdmin());
       
       // Allow creating:
-      // 1) 'reply' notification directed to another user
+      // 1) 'reply' notification directed to another user (relative link & bounded text only)
       // 2) 'library_update' / 'episode_release' notifications for their own account
       allow create: if isAuthenticated() && (
         (
@@ -122,6 +133,9 @@ service cloud.firestore {
           && request.resource.data.userId is string
           && request.resource.data.userId != request.auth.uid
           && request.resource.data.type == 'reply'
+          && (!('link' in request.resource.data) || (request.resource.data.link is string && request.resource.data.link.matches('^/.*')))
+          && (!('title' in request.resource.data) || (request.resource.data.title is string && request.resource.data.title.size() <= 200))
+          && (!('message' in request.resource.data) || (request.resource.data.message is string && request.resource.data.message.size() <= 500))
         ) || (
           request.resource.data.userId == request.auth.uid
           && request.resource.data.type in ['library_update', 'episode_release', 'library']
