@@ -41,14 +41,17 @@ export function WatchClient({ animeId, episodeNum, episodeRange, detailsData, ep
     const blockedReason = getBlockedReason(detailsData);
     const [revealed, setRevealed] = useState(false);
 
-    // Auto Play Next episode state
-    const [autoPlay, setAutoPlay] = useState<boolean>(() => {
-        if (typeof window !== "undefined") {
+    // Auto Play Next episode state (hydrated from localStorage after mount to avoid SSR mismatch)
+    const [autoPlay, setAutoPlay] = useState<boolean>(true);
+
+    useEffect(() => {
+        try {
             const saved = localStorage.getItem("aonime_autoplay_next");
-            return saved !== null ? saved === "true" : true;
-        }
-        return true;
-    });
+            if (saved !== null) {
+                setAutoPlay(saved === "true");
+            }
+        } catch {}
+    }, []);
 
     const handleAutoPlayChange = (enabled: boolean) => {
         setAutoPlay(enabled);
@@ -196,65 +199,32 @@ export function WatchClient({ animeId, episodeNum, episodeRange, detailsData, ep
     const hasDub = dubServers.length > 0;
     const hasHsub = hsubServers.length > 0;
 
-    const [preferredCategory, setPreferredCategory] = useState<"sub" | "dub" | "hsub">(() => {
-        if (typeof window !== "undefined") {
-            try {
-                const savedCat = localStorage.getItem("preferred_server_category");
-                if (savedCat === "sub" || savedCat === "dub" || savedCat === "hsub") {
-                    return savedCat;
-                }
-            } catch {}
-        }
-        return "sub";
-    });
+    const [preferredCategory, setPreferredCategory] = useState<"sub" | "dub" | "hsub">("sub");
+    const [preferredServerName, setPreferredServerName] = useState<string>("");
+    const [subServerIdx, setSubServerIdx] = useState(0);
+    const [hsubServerIdx, setHsubServerIdx] = useState(0);
+    const [dubServerIdx, setDubServerIdx] = useState(0);
 
-    const [preferredServerName, setPreferredServerName] = useState<string>(() => {
-        if (typeof window !== "undefined") {
-            try {
-                return localStorage.getItem("preferred_server_name") || "";
-            } catch {}
-        }
-        return "";
-    });
-
-    const [subServerIdx, setSubServerIdx] = useState(() => {
-        if (typeof window !== "undefined") {
-            try {
-                const pref = localStorage.getItem("preferred_server_name") || "";
-                if (pref) {
-                    const idx = subServers.findIndex(s => s.name?.toLowerCase() === pref.toLowerCase());
-                    if (idx !== -1) return idx;
-                }
-            } catch {}
-        }
-        return 0;
-    });
-
-    const [hsubServerIdx, setHsubServerIdx] = useState(() => {
-        if (typeof window !== "undefined") {
-            try {
-                const pref = localStorage.getItem("preferred_server_name") || "";
-                if (pref) {
-                    const idx = hsubServers.findIndex(s => s.name?.toLowerCase() === pref.toLowerCase());
-                    if (idx !== -1) return idx;
-                }
-            } catch {}
-        }
-        return 0;
-    });
-
-    const [dubServerIdx, setDubServerIdx] = useState(() => {
-        if (typeof window !== "undefined") {
-            try {
-                const pref = localStorage.getItem("preferred_server_name") || "";
-                if (pref) {
-                    const idx = dubServers.findIndex(s => s.name?.toLowerCase() === pref.toLowerCase());
-                    if (idx !== -1) return idx;
-                }
-            } catch {}
-        }
-        return 0;
-    });
+    // Hydrate saved server/category preferences after mount to avoid SSR/client mismatch
+    useEffect(() => {
+        try {
+            const savedCat = localStorage.getItem("preferred_server_category");
+            if (savedCat === "sub" || savedCat === "dub" || savedCat === "hsub") {
+                setPreferredCategory(savedCat);
+            }
+            const pref = localStorage.getItem("preferred_server_name") || "";
+            if (pref) {
+                setPreferredServerName(pref);
+                const subIdx = subServers.findIndex(s => s.name?.toLowerCase() === pref.toLowerCase());
+                if (subIdx !== -1) setSubServerIdx(subIdx);
+                const hsubIdx = hsubServers.findIndex(s => s.name?.toLowerCase() === pref.toLowerCase());
+                if (hsubIdx !== -1) setHsubServerIdx(hsubIdx);
+                const dubIdx = dubServers.findIndex(s => s.name?.toLowerCase() === pref.toLowerCase());
+                if (dubIdx !== -1) setDubServerIdx(dubIdx);
+            }
+        } catch {}
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
 
     // Resolve active category based on user preference and stream availability
     const activeCategory = useMemo<"sub" | "dub" | "hsub">(() => {

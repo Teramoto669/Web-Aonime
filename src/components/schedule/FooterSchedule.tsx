@@ -62,12 +62,19 @@ function getDetectedTimezone(): string {
 }
 
 export function FooterSchedule() {
-  const [tz, setTz] = useState<string>(getDetectedTimezone);
+  const [tz, setTz] = useState<string>("0");
+  const [tzReady, setTzReady] = useState<boolean>(false);
   const [activeTab, setActiveTab] = useState<string>("");
   const [scheduleData, setScheduleData] = useState<ScheduleDay[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
   const [currentTime, setCurrentTime] = useState<string>("");
+
+  // Detect browser timezone after hydration to avoid SSR/client text mismatch
+  useEffect(() => {
+    setTz(getDetectedTimezone());
+    setTzReady(true);
+  }, []);
 
   // Live clock updating every second
   useEffect(() => {
@@ -108,8 +115,9 @@ export function FooterSchedule() {
     }
   }, [activeTab]);
 
-  // Fetch schedule whenever timezone changes
+  // Fetch schedule whenever timezone changes (wait until client timezone is detected)
   useEffect(() => {
+    if (!tzReady) return;
     let active = true;
 
     async function fetchSchedule() {
@@ -155,7 +163,7 @@ export function FooterSchedule() {
     return () => {
       active = false;
     };
-  }, [tz]);
+  }, [tz, tzReady]);
 
   // Navigate to previous day
   const handlePrevDay = () => {
