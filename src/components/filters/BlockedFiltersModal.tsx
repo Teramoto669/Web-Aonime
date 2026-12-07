@@ -177,9 +177,9 @@ export default function BlockedFiltersModal() {
 
   return (
     <Dialog open={isModalOpen} onOpenChange={(open) => !open && closeModal()}>
-      <DialogContent className="sm:max-w-2xl max-h-[90vh] flex flex-col p-0 gap-0 bg-background/95 backdrop-blur-lg border-border/80">
+      <DialogContent className="sm:max-w-2xl h-[min(680px,90vh)] flex flex-col p-0 gap-0 bg-background/95 backdrop-blur-lg border-border/80 overflow-hidden">
         {/* Header */}
-        <DialogHeader className="p-6 pb-4 border-b border-border/50">
+        <DialogHeader className="shrink-0 p-6 pb-4 border-b border-border/50">
           <div className="flex items-center justify-between">
             <div className="flex items-center space-x-3">
               <div className="p-2.5 rounded-xl bg-destructive/10 text-destructive">
@@ -231,7 +231,7 @@ export default function BlockedFiltersModal() {
         </DialogHeader>
 
         {/* Scrollable Content Body */}
-        <ScrollArea className="flex-1 p-6 pt-4 space-y-4">
+        <ScrollArea className="flex-1 min-h-0 p-6 pt-4 space-y-4">
           {/* Master Enable/Disable & Display Mode */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 p-4 rounded-xl border border-border/60 bg-card/50">
             {/* Master Toggle */}
@@ -518,7 +518,7 @@ export default function BlockedFiltersModal() {
         </ScrollArea>
 
         {/* Modal Footer */}
-        <div className="p-4 border-t border-border/50 bg-background flex items-center justify-between">
+        <div className="shrink-0 p-4 border-t border-border/50 bg-background flex items-center justify-between">
           <Button
             type="button"
             variant="ghost"
