@@ -124,6 +124,29 @@ function isSafeUrl(targetUrl: string): boolean {
   }
 }
 
+// Short-lived in-memory DNS safety cache so HLS segments don't re-resolve DNS on every chunk
+const DNS_CACHE_TTL_MS = 5 * 60 * 1000;
+const DNS_CACHE_MAX_ENTRIES = 500;
+const dnsSafetyCache = new Map<string, { safe: boolean; expiresAt: number }>();
+
+function getCachedDnsSafety(host: string): boolean | null {
+  const entry = dnsSafetyCache.get(host);
+  if (!entry) return null;
+  if (Date.now() > entry.expiresAt) {
+    dnsSafetyCache.delete(host);
+    return null;
+  }
+  return entry.safe;
+}
+
+function setCachedDnsSafety(host: string, safe: boolean) {
+  if (dnsSafetyCache.size >= DNS_CACHE_MAX_ENTRIES) {
+    const oldestKey = dnsSafetyCache.keys().next().value;
+    if (oldestKey) dnsSafetyCache.delete(oldestKey);
+  }
+  dnsSafetyCache.set(host, { safe, expiresAt: Date.now() + DNS_CACHE_TTL_MS });
+}
+
 async function isSafeResolvedUrl(targetUrl: string, checkAllowlist = true): Promise<boolean> {
   if (!isSafeUrl(targetUrl)) return false;
   try {
@@ -138,9 +161,15 @@ async function isSafeResolvedUrl(targetUrl: string, checkAllowlist = true): Prom
       return !isPrivateIp(bareHost);
     }
 
+    const cached = getCachedDnsSafety(bareHost);
+    if (cached !== null) {
+      return cached;
+    }
+
     const addresses = await lookup(bareHost, { all: true, verbatim: true });
-    if (!addresses || addresses.length === 0) return false;
-    return addresses.every((entry) => !isPrivateIp(entry.address));
+    const safe = Boolean(addresses && addresses.length > 0 && addresses.every((entry) => !isPrivateIp(entry.address)));
+    setCachedDnsSafety(bareHost, safe);
+    return safe;
   } catch {
     return false;
   }
@@ -172,8 +201,16 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: 'Missing url parameter' }, { status: 400 });
   }
 
-  // SSRF & Allowlist Protection: Validate syntax, domain allowlist, and resolved DNS IPs
-  if (!(await isSafeResolvedUrl(target))) {
+  // Fast syntactic SSRF & domain allowlist check first (0ms)
+  if (!isSafeUrl(target)) {
+    return NextResponse.json({ error: 'Forbidden or invalid target URL' }, { status: 403 });
+  }
+  try {
+    const targetHost = new URL(target).hostname.toLowerCase().trim().replace(/^\[|\]$/g, '');
+    if (!isAllowedProxyDomain(targetHost)) {
+      return NextResponse.json({ error: 'Forbidden or invalid target URL' }, { status: 403 });
+    }
+  } catch {
     return NextResponse.json({ error: 'Forbidden or invalid target URL' }, { status: 403 });
   }
 

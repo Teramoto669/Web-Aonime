@@ -15,8 +15,8 @@ const cspDirectives = [
   "img-src 'self' data: blob: https:",
   "media-src 'self' blob: https:",
   isProd
-    ? "connect-src 'self' https: wss:"
-    : "connect-src 'self' https: wss: http://localhost:* http://127.0.0.1:* ws://localhost:* ws://127.0.0.1:*",
+    ? "connect-src 'self' blob: data: https: wss:"
+    : "connect-src 'self' blob: data: https: wss: http://localhost:* http://127.0.0.1:* ws://localhost:* ws://127.0.0.1:*",
   "frame-src 'self' https://www.google.com https://www.recaptcha.net https://*.firebaseapp.com https://accounts.google.com https://www.youtube.com https://www.youtube-nocookie.com",
   ...(isProd ? ["upgrade-insecure-requests"] : []),
 ].join('; ');
