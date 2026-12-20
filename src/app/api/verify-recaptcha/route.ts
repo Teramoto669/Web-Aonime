@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 
 // Minimum acceptable risk score for score-based reCAPTCHA (v3 / Enterprise)
 const MIN_RECAPTCHA_SCORE = 0.5;
+const ALLOWED_RECAPTCHA_ACTIONS = new Set(["login", "signup", "forgot_password"]);
 
 // Lightweight in-memory rate limiter per IP (max 20 requests per minute)
 const ipRateLimitMap = new Map<string, { count: number; resetTime: number }>();
@@ -71,6 +72,14 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    if (!action || typeof action !== "string" || !ALLOWED_RECAPTCHA_ACTIONS.has(action.toLowerCase())) {
+      return NextResponse.json(
+        { success: false, error: "Invalid or missing CAPTCHA action" },
+        { status: 400 }
+      );
+    }
+    const normalizedAction = action.toLowerCase();
+
     const secretKey = process.env.RECAPTCHA_SECRET_KEY;
     const apiKey = process.env.RECAPTCHA_API_KEY;
     const projectId = process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID || "aonime-f9084";
@@ -87,7 +96,7 @@ export async function POST(request: NextRequest) {
             event: {
               token: token,
               siteKey: siteKey,
-              ...(action ? { expectedAction: action } : {}),
+              expectedAction: normalizedAction,
               ...(clientIp ? { userIpAddress: clientIp } : {}),
             },
           }),
@@ -102,8 +111,8 @@ export async function POST(request: NextRequest) {
           const returnedAction = enterpriseData.tokenProperties?.action;
 
           // Check if expected action matches returned action
-          if (valid && action && returnedAction && returnedAction.toLowerCase() !== action.toLowerCase()) {
-            console.warn(`[Security] Action mismatch: expected '${action}', got '${returnedAction}'`);
+          if (valid && returnedAction && returnedAction.toLowerCase() !== normalizedAction) {
+            console.warn(`[Security] Action mismatch: expected '${normalizedAction}', got '${returnedAction}'`);
             return NextResponse.json(
               { success: false, error: "CAPTCHA action verification mismatch" },
               { status: 400 }

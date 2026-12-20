@@ -21,20 +21,82 @@ service cloud.firestore {
       );
     }
 
+    function isCommentCooldownElapsed() {
+      let userPath = /databases/$(database)/documents/users/$(request.auth.uid);
+      let userData = exists(userPath) ? get(userPath).data : {};
+      let lastCommented = userData.get('lastCommentedAt', null);
+      let settingsPath = /databases/$(database)/documents/system_settings/comments;
+      let hasSettings = exists(settingsPath);
+      let settings = hasSettings ? get(settingsPath).data : {};
+      let enabled = hasSettings ? settings.get('enabled', true) : true;
+      let isVerified = request.auth.token.get('email_verified', false) == true;
+      let cooldownSecs = isVerified
+        ? (hasSettings ? settings.get('cooldownSeconds', 300) : 300)
+        : (hasSettings ? settings.get('unverifiedCooldownSeconds', 900) : 900);
+      return !(lastCommented is timestamp)
+        || !enabled
+        || cooldownSecs <= 0
+        || request.time >= lastCommented + duration.value(cooldownSecs, 's');
+    }
+
+    function isValidReactionUpdate(commentId) {
+      let rPath = /databases/$(database)/documents/comment_reactions/$(commentId + '_' + request.auth.uid);
+      let beforeExists = exists(rPath);
+      let afterExists = existsAfter(rPath);
+      let beforeLikes = resource.data.get('likesCount', 0);
+      let beforeDislikes = resource.data.get('dislikesCount', 0);
+      let afterLikes = request.resource.data.get('likesCount', 0);
+      let afterDislikes = request.resource.data.get('dislikesCount', 0);
+      let dLikes = afterLikes - beforeLikes;
+      let dDislikes = afterDislikes - beforeDislikes;
+      let validDecLikes = dLikes == -1 || (beforeLikes == 0 && afterLikes == 0);
+      let validDecDislikes = dDislikes == -1 || (beforeDislikes == 0 && afterDislikes == 0);
+
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['likesCount', 'dislikesCount'])
+        && afterLikes is int
+        && afterDislikes is int
+        && afterLikes >= 0
+        && afterDislikes >= 0
+        && (
+          // Add like
+          (!beforeExists && afterExists && getAfter(rPath).data.type == 'like' && dLikes == 1 && dDislikes == 0)
+          // Add dislike
+          || (!beforeExists && afterExists && getAfter(rPath).data.type == 'dislike' && dLikes == 0 && dDislikes == 1)
+          // Remove like
+          || (beforeExists && !afterExists && get(rPath).data.type == 'like' && validDecLikes && dDislikes == 0)
+          // Remove dislike
+          || (beforeExists && !afterExists && get(rPath).data.type == 'dislike' && dLikes == 0 && validDecDislikes)
+          // Switch dislike -> like
+          || (beforeExists && afterExists && get(rPath).data.type == 'dislike' && getAfter(rPath).data.type == 'like' && dLikes == 1 && validDecDislikes)
+          // Switch like -> dislike
+          || (beforeExists && afterExists && get(rPath).data.type == 'like' && getAfter(rPath).data.type == 'dislike' && validDecLikes && dDislikes == 1)
+        );
+    }
+
     // Strict rules for the "users" collection
     match /users/{userId} {
       // Only the account owner or an Admin can read private user profile documents (which include email & role)
       allow read: if isOwner(userId) || isAdmin();
       
-      // Prevent privilege escalation: Users cannot assign themselves role: "admin" or isAdmin: true
+      // Prevent privilege escalation and field sprawl on profile creation
       allow create: if isOwner(userId)
-        && (!('role' in request.resource.data) || request.resource.data.role != 'admin')
-        && (!('isAdmin' in request.resource.data) || request.resource.data.isAdmin != true);
+        && request.resource.data.keys().hasOnly(['uid', 'email', 'displayName', 'photoURL', 'themeColor', 'createdAt', 'blockedFilters'])
+        && request.resource.data.get('uid', userId) == userId
+        && (!('displayName' in request.resource.data) || request.resource.data.displayName == null || (request.resource.data.displayName is string && request.resource.data.displayName.size() <= 80))
+        && (!('email' in request.resource.data) || request.resource.data.email == null || (request.resource.data.email is string && request.resource.data.email.size() <= 254))
+        && (!('themeColor' in request.resource.data) || (request.resource.data.themeColor is string && request.resource.data.themeColor.size() <= 30))
+        && (!('photoURL' in request.resource.data) || request.resource.data.photoURL == null || (request.resource.data.photoURL is string && request.resource.data.photoURL.size() <= 200000));
 
-      // Users can update their profile, but cannot tamper with 'role' or 'isAdmin' fields unless they are already an Admin
+      // Users can update only allowlisted profile fields; lastCommentedAt can only advance to request.time
       allow update: if isOwner(userId) && (
-        isAdmin() ||
-        !request.resource.data.diff(resource.data).affectedKeys().hasAny(['role', 'isAdmin'])
+        isAdmin() || (
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['displayName', 'photoURL', 'themeColor', 'email', 'lastCommentedAt', 'blockedFilters'])
+          && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['lastCommentedAt']) || request.resource.data.lastCommentedAt == request.time)
+          && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['displayName']) || request.resource.data.displayName == null || (request.resource.data.displayName is string && request.resource.data.displayName.size() <= 80))
+          && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['email']) || request.resource.data.email == null || (request.resource.data.email is string && request.resource.data.email.size() <= 254))
+          && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['themeColor']) || (request.resource.data.themeColor is string && request.resource.data.themeColor.size() <= 30))
+          && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['photoURL']) || request.resource.data.photoURL == null || (request.resource.data.photoURL is string && request.resource.data.photoURL.size() <= 200000))
+        )
       );
 
       // Only owner can delete their own account
@@ -73,34 +135,33 @@ service cloud.firestore {
       allow delete: if isAuthenticated() && (resource.data.userId == request.auth.uid || isAdmin());
 
       // Update rules:
-      // - Comment owner can edit their own comment's content, isEdited, and updatedAt fields
-      // - Any logged-in user can adjust likesCount / dislikesCount by at most +/- 1 (and >= 0)
+      // - Comment owner can edit their own comment's content (<= 1000 chars), isEdited, and updatedAt fields
+      // - Any logged-in user can adjust likesCount / dislikesCount only in sync with their comment_reactions doc
       allow update: if isAuthenticated() && (
         (resource.data.userId == request.auth.uid
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['content', 'isEdited', 'updatedAt']))
-        || (
-          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['likesCount', 'dislikesCount'])
-          && request.resource.data.get('likesCount', 0) is int
-          && request.resource.data.get('dislikesCount', 0) is int
-          && request.resource.data.get('likesCount', 0) >= 0
-          && request.resource.data.get('dislikesCount', 0) >= 0
-          && (request.resource.data.get('likesCount', 0) - resource.data.get('likesCount', 0)) >= -1
-          && (request.resource.data.get('likesCount', 0) - resource.data.get('likesCount', 0)) <= 1
-          && (request.resource.data.get('dislikesCount', 0) - resource.data.get('dislikesCount', 0)) >= -1
-          && (request.resource.data.get('dislikesCount', 0) - resource.data.get('dislikesCount', 0)) <= 1
-        )
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['content', 'isEdited', 'updatedAt'])
+          && request.resource.data.content is string
+          && request.resource.data.content.size() > 0
+          && request.resource.data.content.size() <= 1000)
+        || isValidReactionUpdate(commentId)
       );
 
       // Create rules:
       // - Must be logged in and writing their own userId
+      // - Content must be a non-empty string <= 1000 chars
       // - Comment creation timestamp must match the request time
+      // - Server-enforced cooldown against previous lastCommentedAt (admins exempt)
       // - Must update user profile lastCommentedAt to current request time in the same batch
       // - Initial reactions must start at 0
       allow create: if isAuthenticated()
         && request.resource.data.userId == request.auth.uid
+        && request.resource.data.content is string
+        && request.resource.data.content.size() > 0
+        && request.resource.data.content.size() <= 1000
         && request.resource.data.createdAt == request.time
         && request.resource.data.get('likesCount', 0) == 0
         && request.resource.data.get('dislikesCount', 0) == 0
+        && (isAdmin() || isCommentCooldownElapsed())
         && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.lastCommentedAt == request.time;
     }
 
@@ -109,9 +170,12 @@ service cloud.firestore {
       // Users can only read their own reaction documents
       allow read: if isOwner(resource.data.userId);
 
-      // Users can only create or update their own reactions
-      allow create, update: if isAuthenticated() 
+      // Users can only create or update their own reactions with canonical ID <commentId>_<uid>
+      allow create, update: if isAuthenticated()
         && request.resource.data.userId == request.auth.uid
+        && request.resource.data.commentId is string
+        && reactionId == request.resource.data.commentId + '_' + request.auth.uid
+        && request.resource.data.type in ['like', 'dislike']
         && (resource == null || resource.data.userId == request.auth.uid);
 
       // Users can delete their own reactions
@@ -119,13 +183,13 @@ service cloud.firestore {
     }
 
     // Strict rules for the "notifications" collection
-    // Strict rules for the "notifications" collection
     match /notifications/{notificationId} {
       // User can only read their own notifications (or Admin)
       allow read: if isAuthenticated() && (resource == null || resource.data.userId == request.auth.uid || isAdmin());
       
       // Allow creating:
-      // 1) 'reply' notification directed to another user (relative link & bounded text only)
+      // 1) 'reply' notification ONLY in the same atomic batch as a newly created reply comment
+      //    targeting an existing parent comment owned by the notification recipient
       // 2) 'library_update' / 'episode_release' notifications for their own account
       allow create: if isAuthenticated() && (
         (
@@ -133,6 +197,14 @@ service cloud.firestore {
           && request.resource.data.userId is string
           && request.resource.data.userId != request.auth.uid
           && request.resource.data.type == 'reply'
+          && request.resource.data.parentCommentId is string
+          && request.resource.data.commentId is string
+          && exists(/databases/$(database)/documents/comments/$(request.resource.data.parentCommentId))
+          && get(/databases/$(database)/documents/comments/$(request.resource.data.parentCommentId)).data.userId == request.resource.data.userId
+          && existsAfter(/databases/$(database)/documents/comments/$(request.resource.data.commentId))
+          && getAfter(/databases/$(database)/documents/comments/$(request.resource.data.commentId)).data.userId == request.auth.uid
+          && getAfter(/databases/$(database)/documents/comments/$(request.resource.data.commentId)).data.parentId == request.resource.data.parentCommentId
+          && getAfter(/databases/$(database)/documents/comments/$(request.resource.data.commentId)).data.createdAt == request.time
           && (!('link' in request.resource.data) || (request.resource.data.link is string && request.resource.data.link.matches('^/.*')))
           && (!('title' in request.resource.data) || (request.resource.data.title is string && request.resource.data.title.size() <= 200))
           && (!('message' in request.resource.data) || (request.resource.data.message is string && request.resource.data.message.size() <= 500))

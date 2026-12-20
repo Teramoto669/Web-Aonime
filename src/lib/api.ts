@@ -295,7 +295,7 @@ export const getSchedule = (tz?: number | string, refresh = false): Promise<Sche
 // ─── Watch (Streaming Sources) ────────────────────────────────────────────────
 
 export const getWatchData = async (slug: string, ep: string | number): Promise<WatchData> => {
-  const url = `${BASE_URL}/watch/${encodeURIComponent(slug)}?ep=${ep}`;
+  const url = `${BASE_URL}/watch/${encodeURIComponent(slug)}?ep=${encodeURIComponent(String(ep))}`;
   const res = await fetch(url, { next: { revalidate: 180 } });
 
   if (!res.ok) {

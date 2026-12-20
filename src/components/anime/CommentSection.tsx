@@ -857,6 +857,14 @@ export function CommentSection({ animeId, episodeNum, animeTitle }: CommentSecti
     if (!user) return;
     const trimmed = editText.trim();
     if (!trimmed) return;
+    if (trimmed.length > 1000) {
+      toast({
+        variant: "destructive",
+        title: "Comment too long",
+        description: "Comments cannot exceed 1000 characters.",
+      });
+      return;
+    }
 
     setIsSavingEdit(true);
     try {
@@ -1048,6 +1056,14 @@ export function CommentSection({ animeId, episodeNum, animeTitle }: CommentSecti
 
     const trimmedText = commentText.trim();
     if (!trimmedText) return;
+    if (trimmedText.length > 1000) {
+      toast({
+        variant: "destructive",
+        title: "Comment too long",
+        description: "Comments cannot exceed 1000 characters.",
+      });
+      return;
+    }
 
     if (remainingMs > 0) {
       toast({
@@ -1113,6 +1129,14 @@ export function CommentSection({ animeId, episodeNum, animeTitle }: CommentSecti
 
     const trimmedText = replyText.trim();
     if (!trimmedText) return;
+    if (trimmedText.length > 1000) {
+      toast({
+        variant: "destructive",
+        title: "Reply too long",
+        description: "Replies cannot exceed 1000 characters.",
+      });
+      return;
+    }
 
     if (remainingMs > 0) {
       toast({
@@ -1167,6 +1191,8 @@ export function CommentSection({ animeId, episodeNum, animeTitle }: CommentSecti
           createdAt: serverTimestamp(),
           senderId: user.uid,
           senderName: user.displayName || "Anonymous User",
+          commentId: commentRef.id,
+          parentCommentId: parentId,
         });
       }
 

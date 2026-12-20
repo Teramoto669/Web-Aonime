@@ -1,7 +1,67 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { lookup } from 'node:dns/promises';
+import { isIP } from 'node:net';
 
-export const runtime = 'edge';
+export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
+
+function isPrivateIp(ip: string): boolean {
+  const bare = ip.toLowerCase().trim().replace(/^\[|\]$/g, '');
+  if (!bare) return true;
+
+  // Handle IPv4-mapped IPv6 (e.g. ::ffff:127.0.0.1 or ::ffff:7f00:1)
+  if (bare.startsWith('::ffff:')) {
+    const mapped = bare.slice(7);
+    if (isIP(mapped) === 4) {
+      return isPrivateIp(mapped);
+    }
+    return true;
+  }
+
+  const ipVersion = isIP(bare);
+  if (ipVersion === 4) {
+    const parts = bare.split('.').map(Number);
+    if (parts.length !== 4 || parts.some((p) => Number.isNaN(p) || p < 0 || p > 255)) return true;
+    const [o1, o2] = parts;
+    if (o1 === 0) return true; // 0.0.0.0/8
+    if (o1 === 10) return true; // 10.0.0.0/8 (Private)
+    if (o1 === 127) return true; // 127.0.0.0/8 (Loopback)
+    if (o1 === 169 && o2 === 254) return true; // 169.254.0.0/16 (Link-local / Cloud Metadata)
+    if (o1 === 172 && o2 >= 16 && o2 <= 31) return true; // 172.16.0.0/12 (Private)
+    if (o1 === 192 && o2 === 168) return true; // 192.168.0.0/16 (Private)
+    if (o1 === 100 && o2 >= 64 && o2 <= 127) return true; // 100.64.0.0/10 (CGNAT)
+    if (o1 >= 224) return true; // Multicast & Reserved
+    return false;
+  }
+
+  if (ipVersion === 6) {
+    if (
+      bare === '::' ||
+      bare === '::1' ||
+      bare.startsWith('fc') ||
+      bare.startsWith('fd') ||
+      /^fe[89ab]/i.test(bare) ||
+      bare.startsWith('ff')
+    ) {
+      return true;
+    }
+    return false;
+  }
+
+  return true;
+}
+
+function isAllowedProxyDomain(hostname: string): boolean {
+  const raw = (process.env.ALLOWED_PROXY_DOMAINS || '').trim();
+  if (!raw) return true;
+  const host = hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  const allowed = raw
+    .split(',')
+    .map((d) => d.trim().toLowerCase().replace(/^\./, ''))
+    .filter(Boolean);
+  if (allowed.length === 0) return true;
+  return allowed.some((domain) => host === domain || host.endsWith(`.${domain}`));
+}
 
 function isSafeUrl(targetUrl: string): boolean {
   try {
@@ -34,46 +94,27 @@ function isSafeUrl(targetUrl: string): boolean {
       return false;
     }
 
-    // 4. Block IPv6 loopback, ULA, link-local, and IPv4-mapped ranges
     const bareHost = hostname.startsWith('[') && hostname.endsWith(']') ? hostname.slice(1, -1) : hostname;
-    if (
-      bareHost === '::' ||
-      bareHost === '::1' ||
-      bareHost.startsWith('fc') ||
-      bareHost.startsWith('fd') ||
-      /^fe[89ab]/i.test(bareHost) ||
-      bareHost.startsWith('::ffff:')
-    ) {
-      return false;
-    }
 
-    // 5. Block cloud metadata endpoints
+    // 4. Block cloud metadata endpoints
     if (bareHost === '169.254.169.254' || bareHost === 'metadata.google.internal') {
       return false;
     }
 
-    // 6. Block IPv4 private, special, and octal-encoded ranges
+    // 5. Block octal-encoded IPv4 and decimal / hex IP representations
     const ipv4Regex = /^(\d{1,4})\.(\d{1,4})\.(\d{1,4})\.(\d{1,4})$/;
     const ipMatch = bareHost.match(ipv4Regex);
     if (ipMatch) {
       if (ipMatch.slice(1).some((part) => part.length > 1 && part.startsWith('0'))) return false;
-      const o1 = Number(ipMatch[1]);
-      const o2 = Number(ipMatch[2]);
-      const o3 = Number(ipMatch[3]);
-      const o4 = Number(ipMatch[4]);
-      if (o1 > 255 || o2 > 255 || o3 > 255 || o4 > 255) return false;
-
-      if (o1 === 127) return false; // 127.0.0.0/8 (Loopback)
-      if (o1 === 10) return false; // 10.0.0.0/8 (Private)
-      if (o1 === 172 && o2 >= 16 && o2 <= 31) return false; // 172.16.0.0/12 (Private)
-      if (o1 === 192 && o2 === 168) return false; // 192.168.0.0/16 (Private)
-      if (o1 === 169 && o2 === 254) return false; // 169.254.0.0/16 (Link-local)
-      if (o1 === 100 && o2 >= 64 && o2 <= 127) return false; // 100.64.0.0/10 (CGNAT)
-      if (o1 === 0) return false; // 0.0.0.0/8
+      if (isPrivateIp(bareHost)) return false;
     }
 
-    // 7. Block decimal / hex IP representations
     if (/^\d+$/.test(bareHost) || /^0x[0-9a-f]+$/i.test(bareHost)) {
+      return false;
+    }
+
+    // 6. Block literal IPv6 private ranges
+    if (isIP(bareHost) !== 0 && isPrivateIp(bareHost)) {
       return false;
     }
 
@@ -83,10 +124,32 @@ function isSafeUrl(targetUrl: string): boolean {
   }
 }
 
+async function isSafeResolvedUrl(targetUrl: string, checkAllowlist = true): Promise<boolean> {
+  if (!isSafeUrl(targetUrl)) return false;
+  try {
+    const parsed = new URL(targetUrl);
+    const bareHost = parsed.hostname.toLowerCase().trim().replace(/^\[|\]$/g, '');
+
+    if (checkAllowlist && !isAllowedProxyDomain(bareHost)) {
+      return false;
+    }
+
+    if (isIP(bareHost) !== 0) {
+      return !isPrivateIp(bareHost);
+    }
+
+    const addresses = await lookup(bareHost, { all: true, verbatim: true });
+    if (!addresses || addresses.length === 0) return false;
+    return addresses.every((entry) => !isPrivateIp(entry.address));
+  } catch {
+    return false;
+  }
+}
+
 async function safeFetch(initialUrl: string, options: RequestInit, maxRedirects = 3): Promise<Response> {
   let currentUrl = initialUrl;
   for (let hop = 0; hop <= maxRedirects; hop++) {
-    if (!isSafeUrl(currentUrl)) {
+    if (!(await isSafeResolvedUrl(currentUrl))) {
       throw new Error('Blocked redirect to forbidden URL');
     }
     const res = await fetch(currentUrl, { ...options, redirect: 'manual' });
@@ -109,14 +172,9 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: 'Missing url parameter' }, { status: 400 });
   }
 
-  // SSRF Protection: Validate target URL against private IPs and cloud metadata
-  if (!isSafeUrl(target)) {
-    return NextResponse.json({ error: 'Forbidden or invalid target URL' }, { status: 400 });
-  }
-
-  const customProxy = searchParams.get('proxy');
-  if (customProxy && !isSafeUrl(customProxy)) {
-    return NextResponse.json({ error: 'Forbidden or invalid proxy URL' }, { status: 400 });
+  // SSRF & Allowlist Protection: Validate syntax, domain allowlist, and resolved DNS IPs
+  if (!(await isSafeResolvedUrl(target))) {
+    return NextResponse.json({ error: 'Forbidden or invalid target URL' }, { status: 403 });
   }
 
   // Security check: Block direct document/iframe navigation
@@ -148,7 +206,8 @@ export async function GET(req: NextRequest) {
     'X-Accel-Buffering': 'no',
   };
 
-  const refererParam = searchParams.get('referer');
+  const rawRefererParam = searchParams.get('referer');
+  const refererParam = rawRefererParam && isSafeUrl(rawRefererParam) ? rawRefererParam : null;
 
   // Target URL Normalization & Stale Mirror Remapping
   let targetUrl = target;
@@ -196,7 +255,6 @@ export async function GET(req: NextRequest) {
     if (CF_PROXY) {
       let workerUrl = `${CF_PROXY}/?url=${encodeURIComponent(targetUrl)}`;
       if (refererParam) workerUrl += `&referer=${encodeURIComponent(refererParam)}`;
-      if (customProxy)  workerUrl += `&proxy=${encodeURIComponent(customProxy)}`;
 
       // ── Zero-Bandwidth Offloading to Cloudflare Worker ───────────────────────
       // Instead of downloading and streaming heavy video chunks through Vercel's
@@ -290,7 +348,6 @@ export async function GET(req: NextRequest) {
 
               let proxied = `/api/proxy?url=${encodeURIComponent(absolute)}`;
               if (refererParam) proxied += `&referer=${encodeURIComponent(refererParam)}`;
-              if (customProxy)  proxied += `&proxy=${encodeURIComponent(customProxy)}`;
               return `URI="${proxied}"`;
             } catch {
               return match;
@@ -325,10 +382,9 @@ export async function GET(req: NextRequest) {
             }
           } catch (_) {}
 
-          // All segment/sub-manifest URLs → through this proxy (with Referer & optional custom proxy)
+          // All segment/sub-manifest URLs → through this proxy (with Referer)
           let proxied = `/api/proxy?url=${encodeURIComponent(resolved)}`;
           if (refererParam) proxied += `&referer=${encodeURIComponent(refererParam)}`;
-          if (customProxy)  proxied += `&proxy=${encodeURIComponent(customProxy)}`;
           return proxied;
         } catch {
           return line;

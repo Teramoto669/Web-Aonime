@@ -10,6 +10,10 @@ export async function GET(request: Request) {
         return NextResponse.json({ error: 'Missing slug or ep parameter' }, { status: 400 });
     }
 
+    if (!/^\d+(?:\.\d+)?$/.test(ep) || slug.length > 200) {
+        return NextResponse.json({ error: 'Invalid slug or ep parameter' }, { status: 400 });
+    }
+
     try {
         const data = await getWatchData(slug, ep);
         return NextResponse.json(data);

@@ -85,7 +85,7 @@ export default function AuthModal() {
   });
 
   // Helper to verify reCAPTCHA token with backend API
-  const verifyRecaptchaToken = async (token: string, action?: string): Promise<boolean> => {
+  const verifyRecaptchaToken = async (token: string, action: string): Promise<boolean> => {
     try {
       const res = await fetch("/api/verify-recaptcha", {
         method: "POST",
